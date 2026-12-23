@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Report Issue (QR Scan) — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Scan QR &amp; File Complaint</h1>
+        <p class="page-subtitle">Scan a toilet/bin QR plaque, capture a live camera photo with GPS &amp; timestamp, and submit.</p>
+      </div>
+      <a href="/dashboard.html" class="btn btn-outline">← Back to Dashboard</a>
+    </div>
+
+    <div class="grid-2">
+      <!-- Step 1: QR Scanner -->
+      <section class="card">
+        <div class="card-title">
+          <span>1. Scan Location QR Code</span>
+          <span class="badge badge-open" id="qr-status">Not scanned</span>
+        </div>
+
+        <div id="qr-reader" class="qr-reader mb-1"></div>
+        <div class="flex gap-1 flex-wrap mb-2">
+          <button type="button" class="btn btn-accent btn-sm" id="start-qr-btn">Start QR Camera</button>
+          <button type="button" class="btn btn-outline btn-sm" id="stop-qr-btn" disabled>Stop Scanner</button>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="manual-qr">Or Select / Lookup Location (for laptop testing)</label>
+          <div class="flex gap-1">
+            <select class="form-control" id="location-select">
+              <option value="">-- Choose a campus location --</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="qr-code-input">QR Code String</label>
+          <div class="flex gap-1">
+            <input class="form-control" id="qr-code-input" placeholder="e.g. VS-TOI-BLKA-001" />
+            <button type="button" class="btn btn-outline" id="lookup-qr-btn">Lookup</button>
+          </div>
+        </div>
+
+        <div id="selected-location-box" class="alert alert-success" style="display:none;"></div>
+      </section>
+
+      <!-- Step 2: Live Camera Photo & Details -->
+      <section class="card">
+        <div class="card-title">
+          <span>2. Issue Details &amp; Live Photo</span>
+          <span class="badge badge-dry" id="gps-badge">GPS: Pending</span>
+        </div>
+
+        <form id="complaint-form">
+          <input type="hidden" id="location-id" />
+
+          <div class="form-group">
+            <label class="form-label" for="category">Issue Category</label>
+            <select class="form-control" id="category" required>
+              <option value="overflowing_bin">Overflowing Bin</option>
+              <option value="dirty_toilet">Dirty Toilet</option>
+              <option value="no_water">No Water</option>
+              <option value="other">Other Cleanliness Issue</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="description">Description</label>
+            <textarea class="form-control" id="description" placeholder="Briefly describe what needs cleaning or repair..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Live Camera Capture (gallery upload disabled for authenticity)</label>
+            <div class="camera-box">
+              <video id="cam-video" autoplay playsinline muted style="display:none;"></video>
+              <img id="cam-preview" alt="Captured preview" style="display:none;" />
+              <div class="camera-placeholder" id="cam-placeholder">
+                📷 Click <strong>Open Camera</strong> to take a live photo of the issue.<br/>
+                <span class="text-xs">Timestamp &amp; GPS are attached automatically.</span>
+              </div>
+            </div>
+            <div class="flex gap-1 flex-wrap mt-1">
+              <button type="button" class="btn btn-outline btn-sm" id="cam-start-btn">📷 Open Camera</button>
+              <button type="button" class="btn btn-accent btn-sm" id="cam-capture-btn" disabled>● Capture Photo</button>
+              <button type="button" class="btn btn-outline btn-sm" id="cam-retake-btn" style="display:none;">↺ Retake</button>
+              <button type="button" class="btn btn-outline btn-sm" id="gps-refresh-btn">📍 Refresh GPS</button>
+            </div>
+            <div class="form-hint" id="capture-meta">No photo captured yet.</div>
+          </div>
+
+          <div id="submit-error" class="alert alert-danger" style="display:none;"></div>
+          <div id="submit-success" class="alert alert-success" style="display:none;"></div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="submit-btn">Submit Verified Complaint</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["student", "admin"]);
+    let locations = [];
+    let currentGPS = { lat: null, lng: null };
+    let html5Qr = null;
+
+    const cam = VS_UTILS.createCameraController({
+      videoEl: document.getElementById("cam-video"),
+      previewImgEl: document.getElementById("cam-preview"),
+      placeholderEl: document.getElementById("cam-placeholder"),
+    });
+
+    if (user) {
+      VS_NAV.render();
+      loadLocations();
+      refreshGPS();
+    }
+
+    async function loadLocations() {
+      try {
+        locations = await VS_API.get("/api/locations");
+        const sel = document.getElementById("location-select");
+        locations.forEach((l) => {
+          const opt = document.createElement("option");
+          opt.value = l.id;
+          opt.textContent = `${l.block} — ${l.name} (${l.type.replace("_", " ")}) [${l.qr_code}]`;
+          sel.appendChild(opt);
+        });
+      } catch (err) {
+        VS_UTILS.toast("Could not load locations: " + err.message, "error");
+      }
+    }
+
+    function applyLocation(loc) {
+      document.getElementById("location-id").value = loc.id;
+      document.getElementById("qr-code-input").value = loc.qr_code;
+      document.getElementById("location-select").value = loc.id;
+      const box = document.getElementById("selected-location-box");
+      box.style.display = "block";
+      box.innerHTML = `<strong>✓ Location Locked:</strong> ${VS_UTILS.escapeHtml(loc.name)} (${VS_UTILS.escapeHtml(loc.block)}) • Type: ${VS_UTILS.escapeHtml(loc.type.replace("_", " "))} • QR: <code>${VS_UTILS.escapeHtml(loc.qr_code)}</code>`;
+      const badge = document.getElementById("qr-status");
+      badge.className = "badge badge-verified";
+      badge.textContent = "Locked";
+    }
+
+    document.getElementById("location-select").addEventListener("change", (e) => {
+      const loc = locations.find((l) => String(l.id) === e.target.value);
+      if (loc) applyLocation(loc);
+    });
+
+    async function lookupQR(code) {
+      if (!code) return;
+      try {
+        const loc = await VS_API.get(`/api/locations/by-qr/${encodeURIComponent(code.trim())}`);
+        applyLocation(loc);
+        VS_UTILS.toast(`Location matched: ${loc.name}`);
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    document.getElementById("lookup-qr-btn").addEventListener("click", () => {
+      lookupQR(document.getElementById("qr-code-input").value);
+    });
+
+    document.getElementById("start-qr-btn").addEventListener("click", async () => {
+      if (typeof Html5Qrcode === "undefined") {
+        VS_UTILS.toast("QR library failed to load (check internet). Use the dropdown below.", "warning");
+        return;
+      }
+      try {
+        html5Qr = new Html5Qrcode("qr-reader");
+        await html5Qr.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          async (decodedText) => {
+            await lookupQR(decodedText);
+            if (html5Qr) {
+              await html5Qr.stop();
+              document.getElementById("stop-qr-btn").disabled = true;
+            }
+          },
+          () => {}
+        );
+        document.getElementById("stop-qr-btn").disabled = false;
+      } catch (err) {
+        VS_UTILS.toast("Camera unavailable for QR scan. Select location manually below.", "warning");
+      }
+    });
+
+    document.getElementById("stop-qr-btn").addEventListener("click", async () => {
+      if (html5Qr) {
+        await html5Qr.stop();
+        document.getElementById("stop-qr-btn").disabled = true;
+      }
+    });
+
+    async function refreshGPS() {
+      const gpsBadge = document.getElementById("gps-badge");
+      gpsBadge.textContent = "GPS: Fetching...";
+      currentGPS = await VS_UTILS.getGPS();
+      if (currentGPS.lat !== null) {
+        gpsBadge.className = "badge badge-verified";
+        gpsBadge.textContent = `GPS: ${currentGPS.lat.toFixed(4)}, ${currentGPS.lng.toFixed(4)}`;
+      } else {
+        gpsBadge.className = "badge badge-in_progress";
+        gpsBadge.textContent = "GPS: Unavailable";
+      }
+    }
+    document.getElementById("gps-refresh-btn").addEventListener("click", refreshGPS);
+
+    // Camera controls
+    document.getElementById("cam-start-btn").addEventListener("click", async () => {
+      try {
+        if (html5Qr && !document.getElementById("stop-qr-btn").disabled) {
+          await html5Qr.stop();
+          document.getElementById("stop-qr-btn").disabled = true;
+        }
+        await cam.start();
+        document.getElementById("cam-capture-btn").disabled = false;
+        document.getElementById("cam-retake-btn").style.display = "none";
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("cam-capture-btn").addEventListener("click", async () => {
+      try {
+        const locId = document.getElementById("location-id").value;
+        const loc = locations.find((l) => String(l.id) === String(locId));
+        const res = await cam.capture(loc ? loc.qr_code : "BEFORE");
+        document.getElementById("cam-capture-btn").disabled = true;
+        document.getElementById("cam-retake-btn").style.display = "inline-flex";
+        document.getElementById("capture-meta").textContent = `Captured live at ${new Date(res.capturedAt).toLocaleString()} • GPS: ${currentGPS.lat ?? "N/A"}, ${currentGPS.lng ?? "N/A"}`;
+        VS_UTILS.toast("Live photo captured!");
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("cam-retake-btn").addEventListener("click", async () => {
+      try {
+        await cam.start();
+        document.getElementById("cam-capture-btn").disabled = false;
+        document.getElementById("cam-retake-btn").style.display = "none";
+        document.getElementById("capture-meta").textContent = "Ready to recapture.";
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("complaint-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("submit-error");
+      const okBox = document.getElementById("submit-success");
+      errBox.style.display = "none";
+      okBox.style.display = "none";
+
+      const locId = document.getElementById("location-id").value;
+      if (!locId) {
+        errBox.textContent = "Please scan a QR code or select a campus location first.";
+        errBox.style.display = "block";
+        return;
+      }
+
+      const photo = cam.getPhoto();
+      if (!photo.blob) {
+        errBox.textContent = "Please capture a live photo using the camera before submitting.";
+        errBox.style.display = "block";
+        return;
+      }
+
+      const btn = document.getElementById("submit-btn");
+      VS_UTILS.setButtonLoading(btn, true, "Submitting complaint...");
+
+      try {
+        const fd = new FormData();
+        fd.append("location_id", locId);
+        fd.append("category", document.getElementById("category").value);
+        fd.append("description", document.getElementById("description").value.trim());
+        fd.append("captured_at", photo.capturedAt || new Date().toISOString());
+        if (currentGPS.lat !== null) fd.append("latitude", String(currentGPS.lat));
+        if (currentGPS.lng !== null) fd.append("longitude", String(currentGPS.lng));
+        fd.append("before_photo", photo.blob, "before_live.jpg");
+
+        const created = await VS_API.post("/api/complaints", fd);
+        okBox.innerHTML = `<strong>✓ Complaint #${created.id} submitted!</strong> Status: <code>${created.status}</code>. Admins have been notified.`;
+        okBox.style.display = "block";
+        VS_UTILS.toast(`Complaint #${created.id} filed successfully!`);
+        document.getElementById("description").value = "";
+        cam.reset();
+        document.getElementById("cam-retake-btn").style.display = "none";
+        document.getElementById("capture-meta").textContent = "No photo captured yet.";
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "block";
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+
+    window.addEventListener("beforeunload", () => cam.stop());
+  </script>
+</body>
+</html>

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="login-shell">
+    <!-- Left visual panel -->
+    <aside class="login-visual">
+      <img src="/assets/verisweep-login.png" alt="Verisweep Smart Clean Campus" />
+      <div class="login-visual-overlay">
+        <div class="login-pill">🌿 SIH 2026 • Problem Statement SIH26195</div>
+        <div>
+          <div class="flex items-center gap-1 mb-1">
+            <img src="/assets/logo.svg" alt="Verisweep" style="width:44px;height:44px;" />
+            <span style="font-size:1.7rem;font-weight:800;letter-spacing:-0.02em;">Verisweep</span>
+          </div>
+          <h1>Report. Verify. Prevent.</h1>
+          <p>
+            AI-verified campus sanitation, source-traced waste segregation leaderboards,
+            and ML-powered mess food waste prediction in one unified platform.
+          </p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right auth form -->
+    <main class="login-pane">
+      <div class="login-card">
+        <div class="flex items-center gap-1 mb-2">
+          <img src="/assets/logo.svg" alt="Logo" style="width:36px;height:36px;" />
+          <div>
+            <div style="font-size:1.25rem;font-weight:800;color:var(--primary);line-height:1.1;">Verisweep</div>
+            <div style="font-size:0.75rem;color:var(--accent);font-weight:700;">Clean &amp; Green Campus Portal</div>
+          </div>
+        </div>
+
+        <div class="tabs" style="margin-bottom:16px;">
+          <button type="button" class="tab-btn active" data-tab="login-pane">Sign In</button>
+          <button type="button" class="tab-btn" data-tab="register-pane">Create Account</button>
+        </div>
+
+        <div id="auth-error" class="alert alert-danger" style="display:none;"></div>
+
+        <!-- Login Form -->
+        <section id="login-pane" class="tab-pane active">
+          <form id="login-form">
+            <div class="form-group">
+              <label class="form-label" for="login-email">Campus Email</label>
+              <input class="form-control" type="email" id="login-email" placeholder="you@verisweep.in" required autocomplete="email" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="login-password">Password</label>
+              <input class="form-control" type="password" id="login-password" placeholder="Enter your password" required autocomplete="current-password" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-block" id="login-submit">Sign In to Verisweep</button>
+          </form>
+
+          <div class="mt-3" style="border-top:1px solid var(--border);padding-top:14px;">
+            <div class="text-xs font-bold text-muted" style="text-transform:uppercase;letter-spacing:0.04em;">Quick Demo Accounts (One Click)</div>
+            <div class="demo-grid">
+              <button type="button" class="demo-btn" data-email="admin@verisweep.in" data-pw="admin123">
+                🛡️ Admin Console <span>admin@verisweep.in</span>
+              </button>
+              <button type="button" class="demo-btn" data-email="ananya@verisweep.in" data-pw="student123">
+                🎓 Student (Block A) <span>ananya@verisweep.in</span>
+              </button>
+              <button type="button" class="demo-btn" data-email="ramesh@verisweep.in" data-pw="staff123">
+                🧹 Cleaning Staff <span>ramesh@verisweep.in</span>
+              </button>
+              <button type="button" class="demo-btn" data-email="mess@verisweep.in" data-pw="mess123">
+                🍽️ Mess Incharge <span>mess@verisweep.in</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Register Form -->
+        <section id="register-pane" class="tab-pane">
+          <form id="register-form">
+            <div class="form-group">
+              <label class="form-label" for="reg-name">Full Name</label>
+              <input class="form-control" type="text" id="reg-name" placeholder="e.g. Priya Nair" required minlength="2" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="reg-email">Email Address</label>
+              <input class="form-control" type="email" id="reg-email" placeholder="priya@verisweep.in" required />
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="reg-role">Role</label>
+                <select class="form-control" id="reg-role" required>
+                  <option value="student">Student</option>
+                  <option value="staff">Staff (Cleaning / Collector)</option>
+                  <option value="mess_incharge">Mess Incharge</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="reg-block">Campus Block</label>
+                <select class="form-control" id="reg-block">
+                  <option value="Block A">Block A</option>
+                  <option value="Block B">Block B</option>
+                  <option value="Block C">Block C</option>
+                  <option value="Block D">Block D</option>
+                  <option value="Academic Block">Academic Block</option>
+                  <option value="Central Mess">Central Mess</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="reg-password">Password (min 6 chars)</label>
+              <input class="form-control" type="password" id="reg-password" placeholder="Create password" required minlength="6" />
+            </div>
+            <button type="submit" class="btn btn-accent btn-block" id="register-submit">Create Account</button>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script>
+    // If already logged in, redirect straight to role dashboard
+    const existing = VS_AUTH.getUser();
+    if (existing && VS_AUTH.getToken()) {
+      VS_AUTH.redirectHome(existing);
+    }
+
+    const errBox = document.getElementById("auth-error");
+    function showError(msg) {
+      errBox.textContent = msg;
+      errBox.style.display = "block";
+    }
+    function hideError() {
+      errBox.style.display = "none";
+    }
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        hideError();
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    async function performLogin(email, password) {
+      hideError();
+      const btn = document.getElementById("login-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Signing in...");
+      try {
+        const res = await VS_API.post("/api/auth/login", { email, password });
+        VS_AUTH.saveSession(res.access_token, res.user);
+        VS_AUTH.redirectHome(res.user);
+      } catch (err) {
+        showError(err.message);
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    }
+
+    document.getElementById("login-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      performLogin(
+        document.getElementById("login-email").value.trim(),
+        document.getElementById("login-password").value
+      );
+    });
+
+    document.querySelectorAll(".demo-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("login-email").value = btn.dataset.email;
+        document.getElementById("login-password").value = btn.dataset.pw;
+        performLogin(btn.dataset.email, btn.dataset.pw);
+      });
+    });
+
+    document.getElementById("register-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideError();
+      const btn = document.getElementById("register-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Creating account...");
+      try {
+        const res = await VS_API.post("/api/auth/register", {
+          name: document.getElementById("reg-name").value.trim(),
+          email: document.getElementById("reg-email").value.trim(),
+          role: document.getElementById("reg-role").value,
+          block: document.getElementById("reg-block").value,
+          password: document.getElementById("reg-password").value,
+        });
+        VS_AUTH.saveSession(res.access_token, res.user);
+        VS_AUTH.redirectHome(res.user);
+      } catch (err) {
+        showError(err.message);
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+  </script>
+</body>
+</html>

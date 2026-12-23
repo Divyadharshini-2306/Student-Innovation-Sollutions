@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Analytics Dashboard — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Admin Analytics &amp; Operations</h1>
+        <p class="page-subtitle">Unified control center for complaints, AI proof-of-cleaning audits, QR codes, segregation &amp; mess waste.</p>
+      </div>
+      <div class="flex gap-1 flex-wrap">
+        <button class="btn btn-outline" id="refresh-btn">↻ Refresh</button>
+        <button class="btn btn-primary" id="export-csv-btn">⬇ Export CSV Report</button>
+      </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="grid-6 mb-2">
+      <div class="stat-card primary">
+        <span class="stat-label">Total Complaints</span>
+        <span class="stat-value" id="k-total">—</span>
+        <span class="stat-foot" id="k-locs">— locations</span>
+      </div>
+      <div class="stat-card info">
+        <span class="stat-label">Open / Unassigned</span>
+        <span class="stat-value" id="k-open">—</span>
+        <span class="stat-foot" id="k-assigned">— assigned</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Verified Clean</span>
+        <span class="stat-value" id="k-verified">—</span>
+        <span class="stat-foot">AI passed</span>
+      </div>
+      <div class="stat-card warning">
+        <span class="stat-label">Rejected</span>
+        <span class="stat-value" id="k-rejected">—</span>
+        <span class="stat-foot">Needs redo</span>
+      </div>
+      <div class="stat-card primary">
+        <span class="stat-label">Avg Resolution</span>
+        <span class="stat-value" id="k-avg">—</span>
+        <span class="stat-foot">Hours to verify</span>
+      </div>
+      <div class="stat-card danger">
+        <span class="stat-label">Fake Attempts</span>
+        <span class="stat-value" id="k-fake">—</span>
+        <span class="stat-foot">Caught by AI</span>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="grid-2 mb-3">
+      <section class="card">
+        <div class="card-title"><span>Complaints by Block &amp; Category</span></div>
+        <div class="grid-2" style="gap:14px;">
+          <div class="chart-box" style="height:230px;"><canvas id="chart-block"></canvas></div>
+          <div class="chart-box" style="height:230px;"><canvas id="chart-cat"></canvas></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>Weekly Segregation Leaderboard</span><span class="text-xs text-muted" id="k-seg"></span></div>
+        <div class="chart-box" style="height:230px;"><canvas id="chart-lb"></canvas></div>
+      </section>
+    </div>
+
+    <section class="card mb-3">
+      <div class="card-title"><span>Campus Mess Food Waste Trend (Last 21 Days)</span><span class="badge badge-verified" id="k-food-saved">Food saved: —</span></div>
+      <div class="chart-box" style="height:240px;"><canvas id="chart-food"></canvas></div>
+    </section>
+
+    <!-- Operational Tabs -->
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="complaints-tab">Manage &amp; Assign Complaints</button>
+      <button class="tab-btn" data-tab="ai-tab">AI Proof-of-Cleaning Audit</button>
+      <button class="tab-btn" data-tab="qr-tab">Locations &amp; QR Generator</button>
+    </div>
+
+    <!-- Tab 1: Complaints -->
+    <section id="complaints-tab" class="tab-pane active card">
+      <div class="card-title">
+        <span>All Campus Complaints</span>
+        <select class="form-control" id="c-status-filter" style="width:auto;padding:6px 10px;">
+          <option value="">All Statuses</option>
+          <option value="open">Open</option>
+          <option value="assigned">Assigned</option>
+          <option value="in_progress">In Progress</option>
+          <option value="verified">Verified</option>
+          <option value="rejected">Rejected</option>
+          <option value="closed">Closed</option>
+        </select>
+      </div>
+      <div id="admin-complaints-wrap"><div class="empty-state"><span class="spinner dark"></span> Loading complaints...</div></div>
+    </section>
+
+    <!-- Tab 2: AI Verifications Side-by-side -->
+    <section id="ai-tab" class="tab-pane">
+      <div id="admin-ai-grid" class="grid-2">
+        <div class="card empty-state" style="grid-column:span 2;">Loading AI verifications...</div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Locations & QR PNGs -->
+    <section id="qr-tab" class="tab-pane card">
+      <div class="card-title"><span>Add Location &amp; Download QR Plaques</span></div>
+      <form id="loc-form" class="mb-3" style="background:var(--surface-alt);padding:14px;border-radius:10px;border:1px solid var(--border);">
+        <div class="grid-4" style="gap:10px;align-items:end;">
+          <div>
+            <label class="form-label" for="l-name">Location Name</label>
+            <input class="form-control" id="l-name" placeholder="e.g. Block E Toilet 2F" required />
+          </div>
+          <div>
+            <label class="form-label" for="l-type">Type</label>
+            <select class="form-control" id="l-type">
+              <option value="toilet">Toilet</option>
+              <option value="bin">Bin</option>
+              <option value="waste_point">Waste Point</option>
+              <option value="hostel_block">Hostel Block</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="l-block">Block</label>
+            <input class="form-control" id="l-block" placeholder="e.g. Block E" required />
+          </div>
+          <button type="submit" class="btn btn-primary" style="height:42px;">+ Generate QR</button>
+        </div>
+      </form>
+      <div id="qr-grid" class="qr-grid"></div>
+    </section>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["admin"]);
+    let staffList = [];
+    let charts = {};
+
+    if (user) {
+      VS_NAV.render();
+      loadAll();
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    document.getElementById("refresh-btn").addEventListener("click", loadAll);
+    document.getElementById("c-status-filter").addEventListener("change", loadComplaints);
+    document.getElementById("export-csv-btn").addEventListener("click", async () => {
+      try {
+        await VS_API.downloadFile("/api/admin/export/csv", "verisweep_report.csv");
+        VS_UTILS.toast("CSV report downloaded!");
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    function destroyChart(key) {
+      if (charts[key]) charts[key].destroy();
+    }
+
+    async function loadAll() {
+      try {
+        const [ov, an, staff, verifs, locs] = await Promise.all([
+          VS_API.get("/api/admin/overview"),
+          VS_API.get("/api/admin/analytics"),
+          VS_API.get("/api/auth/staff"),
+          VS_API.get("/api/admin/verifications"),
+          VS_API.get("/api/locations"),
+        ]);
+        staffList = staff;
+
+        // KPIs
+        document.getElementById("k-total").textContent = ov.total_complaints;
+        document.getElementById("k-locs").textContent = `${ov.total_locations} QR locations`;
+        document.getElementById("k-open").textContent = ov.open;
+        document.getElementById("k-assigned").textContent = `${ov.assigned} assigned`;
+        document.getElementById("k-verified").textContent = ov.verified + ov.closed;
+        document.getElementById("k-rejected").textContent = ov.rejected;
+        document.getElementById("k-avg").textContent = `${ov.avg_resolution_hours}h`;
+        document.getElementById("k-fake").textContent = ov.fake_attempts_caught;
+        document.getElementById("k-seg").textContent = `${ov.segregation_checks} checks • ${ov.mixed_waste_flags} mixed flags`;
+        document.getElementById("k-food-saved").textContent = `Est. Food Saved: ${ov.total_food_saved_kg} kg`;
+
+        // Chart 1: Complaints by Block
+        destroyChart("block");
+        charts.block = new Chart(document.getElementById("chart-block"), {
+          type: "bar",
+          data: {
+            labels: an.complaints_by_block.labels,
+            datasets: [{ label: "Complaints", data: an.complaints_by_block.values, backgroundColor: "#14603f" }],
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, title: { display: true, text: "By Block" } } },
+        });
+
+        // Chart 2: Complaints by Category
+        destroyChart("cat");
+        charts.cat = new Chart(document.getElementById("chart-cat"), {
+          type: "doughnut",
+          data: {
+            labels: an.complaints_by_category.labels.map((c) => VS_UTILS.categoryLabel(c)),
+            datasets: [{ data: an.complaints_by_category.values, backgroundColor: ["#14603f", "#35a853", "#2b7ab8", "#eab308"] }],
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" }, title: { display: true, text: "By Category" } } },
+        });
+
+        // Chart 3: Weekly Leaderboard
+        destroyChart("lb");
+        charts.lb = new Chart(document.getElementById("chart-lb"), {
+          type: "bar",
+          data: {
+            labels: an.weekly_leaderboard.map((b) => b.block),
+            datasets: [
+              {
+                label: "Green Score",
+                data: an.weekly_leaderboard.map((b) => b.score),
+                backgroundColor: an.weekly_leaderboard.map((b) =>
+                  b.score >= 70 ? "#35a853" : b.score >= 45 ? "#eab308" : "#c0392b"
+                ),
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { min: 0, max: 100 } },
+            plugins: { legend: { display: false } },
+          },
+        });
+
+        // Chart 4: Food Waste Trend
+        destroyChart("food");
+        charts.food = new Chart(document.getElementById("chart-food"), {
+          type: "line",
+          data: {
+            labels: an.food_waste_trend.dates.map((d) => d.slice(5)),
+            datasets: [
+              { label: "Cooked (kg)", data: an.food_waste_trend.cooked_kg, borderColor: "#14603f", backgroundColor: "rgba(20,96,63,0.08)", fill: true, tension: 0.3 },
+              { label: "Wasted (kg)", data: an.food_waste_trend.wasted_kg, borderColor: "#c0392b", backgroundColor: "rgba(192,57,43,0.12)", fill: true, tension: 0.3 },
+            ],
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } },
+        });
+
+        // Render AI side-by-side audit cards
+        renderVerifications(verifs);
+        renderQRCards(locs);
+        await loadComplaints();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    async function loadComplaints() {
+      const st = document.getElementById("c-status-filter").value;
+      const rows = await VS_API.get(`/api/complaints${st ? `?status=${encodeURIComponent(st)}` : ""}`);
+      const wrap = document.getElementById("admin-complaints-wrap");
+      if (!rows.length) {
+        wrap.innerHTML = `<div class="empty-state">No complaints match this filter.</div>`;
+        return;
+      }
+
+      wrap.innerHTML = `
+        <div class="table-wrap">
+          <table class="vs-table">
+            <thead>
+              <tr>
+                <th>Before</th>
+                <th>ID &amp; Location</th>
+                <th>Category</th>
+                <th>Reporter</th>
+                <th>Status</th>
+                <th>AI Score</th>
+                <th>Assign Staff</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows
+                .map((c) => {
+                  const lt = c.latest_task;
+                  const staffOptions = staffList
+                    .map(
+                      (s) =>
+                        `<option value="${s.id}" ${c.assigned_to === s.id ? "selected" : ""}>${VS_UTILS.escapeHtml(s.name)}</option>`
+                    )
+                    .join("");
+                  return `
+                  <tr>
+                    <td><img class="thumb" src="${c.before_photo_url}" alt="Before" /></td>
+                    <td><strong>#${c.id} ${VS_UTILS.escapeHtml(c.location_name || "")}</strong><div class="text-xs text-muted">${VS_UTILS.escapeHtml(c.block || "")}</div></td>
+                    <td>${VS_UTILS.categoryLabel(c.category)}</td>
+                    <td>${VS_UTILS.escapeHtml(c.reporter_name || "")}</td>
+                    <td>${VS_UTILS.statusBadge(c.status)}</td>
+                    <td>${lt && lt.ai_score !== null ? `<span class="badge badge-${lt.ai_result}">${lt.ai_score}/100</span>` : "—"}</td>
+                    <td>
+                      <div class="flex gap-1 items-center">
+                        <select class="form-control" id="assign-sel-${c.id}" style="padding:5px 8px;font-size:0.8rem;min-width:130px;">
+                          <option value="">-- Staff --</option>
+                          ${staffOptions}
+                        </select>
+                        <button class="btn btn-primary btn-sm" onclick="assignStaff(${c.id})">Assign</button>
+                      </div>
+                    </td>
+                  </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    async function assignStaff(complaintId) {
+      const sel = document.getElementById(`assign-sel-${complaintId}`);
+      if (!sel || !sel.value) {
+        VS_UTILS.toast("Select a staff member first.", "warning");
+        return;
+      }
+      try {
+        await VS_API.post(`/api/admin/complaints/${complaintId}/assign`, { staff_id: Number(sel.value) });
+        VS_UTILS.toast(`Complaint #${complaintId} assigned! Staff & student notified.`);
+        loadAll();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    function renderVerifications(verifs) {
+      const grid = document.getElementById("admin-ai-grid");
+      if (!verifs.length) {
+        grid.innerHTML = `<div class="card empty-state" style="grid-column:span 2;">No AI verifications recorded yet.</div>`;
+        return;
+      }
+      grid.innerHTML = verifs
+        .map((t) => {
+          const c = t.complaint || {};
+          return `
+          <article class="card">
+            <div class="flex justify-between items-center mb-1 flex-wrap gap-1">
+              <strong>Complaint #${c.id} • ${VS_UTILS.escapeHtml(c.location_name || "")}</strong>
+              <div class="flex gap-1">
+                ${t.is_fake_attempt ? `<span class="badge badge-danger">⚠ Fake Attempt</span>` : ""}
+                <span class="badge badge-${t.ai_result}">${(t.ai_result || "").toUpperCase()} • ${t.ai_score}/100</span>
+              </div>
+            </div>
+            <div class="text-xs text-muted mb-2">Staff: ${VS_UTILS.escapeHtml(t.staff_name || "")} • ${VS_UTILS.formatDate(t.completed_at)}</div>
+            <div class="compare-grid mb-2">
+              <div class="photo-frame"><img src="${c.before_photo_url}" style="height:160px;" /><div class="photo-frame-label">Before</div></div>
+              <div class="photo-frame"><img src="${t.after_photo_url}" style="height:160px;" /><div class="photo-frame-label">After</div></div>
+            </div>
+            <div class="alert ${t.ai_result === "pass" ? "alert-success" : "alert-danger"}" style="font-size:0.82rem;margin-bottom:0;">
+              ${VS_UTILS.escapeHtml(t.ai_reason || "")}
+            </div>
+          </article>`;
+        })
+        .join("");
+    }
+
+    function renderQRCards(locs) {
+      const grid = document.getElementById("qr-grid");
+      grid.innerHTML = locs
+        .map(
+          (l) => `
+        <div class="qr-card">
+          <div class="badge badge-open">${VS_UTILS.escapeHtml(l.type.replace("_", " "))}</div>
+          <div class="font-bold text-sm mt-1">${VS_UTILS.escapeHtml(l.name)}</div>
+          <div class="text-xs text-muted">${VS_UTILS.escapeHtml(l.block)}</div>
+          <img src="${l.qr_image_url}" alt="QR ${VS_UTILS.escapeHtml(l.qr_code)}" />
+          <div class="text-xs font-bold mb-1"><code>${VS_UTILS.escapeHtml(l.qr_code)}</code></div>
+          <a class="btn btn-outline btn-sm btn-block" href="${l.qr_image_url}" download="${VS_UTILS.escapeHtml(l.qr_code)}.png">⬇ Download PNG</a>
+        </div>`
+        )
+        .join("");
+    }
+
+    document.getElementById("loc-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await VS_API.post("/api/locations", {
+          name: document.getElementById("l-name").value.trim(),
+          type: document.getElementById("l-type").value,
+          block: document.getElementById("l-block").value.trim(),
+        });
+        VS_UTILS.toast("New QR location created!");
+        e.target.reset();
+        loadAll();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+  </script>
+</body>
+</html>

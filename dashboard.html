@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Student Dashboard — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title" id="welcome-title">Welcome back</h1>
+        <p class="page-subtitle">Track your campus cleanliness reports and your block's weekly green score.</p>
+      </div>
+      <div class="flex gap-1 flex-wrap">
+        <a href="/complaint.html" class="btn btn-primary">📷 Scan QR &amp; Report Issue</a>
+        <a href="/leaderboard.html" class="btn btn-outline">🏆 View Leaderboard</a>
+      </div>
+    </div>
+
+    <div class="grid-4 mb-2" id="stats-row">
+      <div class="stat-card primary">
+        <span class="stat-label">My Complaints</span>
+        <span class="stat-value" id="stat-total">—</span>
+        <span class="stat-foot">Total submitted</span>
+      </div>
+      <div class="stat-card info">
+        <span class="stat-label">In Progress / Open</span>
+        <span class="stat-value" id="stat-active">—</span>
+        <span class="stat-foot">Awaiting verification</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">AI Verified</span>
+        <span class="stat-value" id="stat-verified">—</span>
+        <span class="stat-foot">Cleaned &amp; confirmed</span>
+      </div>
+      <div class="stat-card warning">
+        <span class="stat-label" id="block-stat-label">My Block Score</span>
+        <span class="stat-value" id="stat-block-score">—</span>
+        <span class="stat-foot" id="stat-block-rank">Weekly segregation rank</span>
+      </div>
+    </div>
+
+    <div class="grid-3 mb-2">
+      <section class="card" style="grid-column: span 2;">
+        <div class="card-title">
+          <span>My Submitted Complaints</span>
+          <button class="btn btn-outline btn-sm" id="refresh-btn">↻ Refresh</button>
+        </div>
+        <div id="complaints-container">
+          <div class="empty-state"><span class="spinner dark"></span> Loading complaints...</div>
+        </div>
+      </section>
+
+      <aside class="card">
+        <div class="card-title"><span>My Block Green Card</span></div>
+        <div id="block-card">
+          <div class="empty-state"><span class="spinner dark"></span> Loading block score...</div>
+        </div>
+        <div class="mt-2" style="border-top:1px solid var(--border);padding-top:14px;">
+          <div class="font-bold text-sm mb-1">Recent Updates</div>
+          <div id="recent-notifs" class="text-sm text-muted">Loading...</div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Complaint detail modal -->
+  <div class="modal-backdrop" id="detail-modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 style="margin:0;" id="modal-title">Complaint Details</h3>
+        <button class="modal-close" id="modal-close">×</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["student", "admin"]);
+    if (user) {
+      VS_NAV.render();
+      document.getElementById("welcome-title").textContent = `Hello, ${user.name.split(" ")[0]} 👋`;
+      loadDashboard();
+    }
+
+    document.getElementById("refresh-btn").addEventListener("click", loadDashboard);
+    document.getElementById("modal-close").addEventListener("click", () => {
+      document.getElementById("detail-modal").classList.remove("open");
+    });
+
+    let cachedComplaints = [];
+
+    async function loadDashboard() {
+      try {
+        const [complaints, blockData, notifData] = await Promise.all([
+          VS_API.get("/api/complaints"),
+          VS_API.get("/api/leaderboard/my-block"),
+          VS_API.get("/api/notifications?limit=5"),
+        ]);
+        cachedComplaints = complaints;
+
+        const total = complaints.length;
+        const verified = complaints.filter((c) => ["verified", "closed"].includes(c.status)).length;
+        const active = complaints.filter((c) => ["open", "assigned", "in_progress", "rejected"].includes(c.status)).length;
+
+        document.getElementById("stat-total").textContent = total;
+        document.getElementById("stat-verified").textContent = verified;
+        document.getElementById("stat-active").textContent = active;
+
+        document.getElementById("block-stat-label").textContent = `${blockData.block} Score`;
+        document.getElementById("stat-block-score").textContent =
+          blockData.score !== null && blockData.score !== undefined ? `${blockData.score}/100` : "N/A";
+        document.getElementById("stat-block-rank").textContent = blockData.rank
+          ? `Rank #${blockData.rank} of ${blockData.total_blocks} • ${blockData.week}`
+          : "No checks recorded yet";
+
+        // Block card
+        const bc = document.getElementById("block-card");
+        if (blockData.score !== null && blockData.score !== undefined) {
+          bc.innerHTML = `
+            <div style="background:var(--primary-light);border-radius:12px;padding:16px;text-align:center;">
+              <div class="text-xs font-bold text-muted" style="text-transform:uppercase;">${VS_UTILS.escapeHtml(blockData.block)} • ${VS_UTILS.escapeHtml(blockData.week)}</div>
+              <div style="font-size:2.4rem;font-weight:800;color:var(--primary);margin:4px 0;">${blockData.score}</div>
+              <div class="mb-1"><span class="badge ${VS_UTILS.badgeClass(blockData.badge)}">${VS_UTILS.escapeHtml(blockData.badge || "Active")}</span></div>
+              <div class="text-sm text-muted">Rank #${blockData.rank} • ${blockData.clean_checks || 0} clean / ${blockData.mixed_checks || 0} mixed</div>
+            </div>
+            <div class="mt-2 text-xs text-muted">Tip: Proper wet/dry/hazardous sorting boosts your block rank automatically after every collector check.</div>
+          `;
+        } else {
+          bc.innerHTML = `<div class="empty-state" style="padding:18px;">No segregation checks logged for ${VS_UTILS.escapeHtml(blockData.block)} yet.</div>`;
+        }
+
+        // Recent notifications
+        const nBox = document.getElementById("recent-notifs");
+        if (!notifData.notifications || notifData.notifications.length === 0) {
+          nBox.innerHTML = `<div class="text-muted text-sm">No recent alerts.</div>`;
+        } else {
+          nBox.innerHTML = notifData.notifications
+            .slice(0, 4)
+            .map(
+              (n) => `<div style="padding:8px 0;border-bottom:1px solid var(--border);">
+                <div style="color:var(--text);">${VS_UTILS.escapeHtml(n.message)}</div>
+                <div class="text-xs text-muted">${VS_UTILS.formatDate(n.created_at)}</div>
+              </div>`
+            )
+            .join("");
+        }
+
+        // Complaints table
+        const wrap = document.getElementById("complaints-container");
+        if (complaints.length === 0) {
+          wrap.innerHTML = `<div class="empty-state">You haven't filed any complaints yet. <a href="/complaint.html"><strong>Report your first issue →</strong></a></div>`;
+          return;
+        }
+
+        wrap.innerHTML = `
+          <div class="table-wrap">
+            <table class="vs-table">
+              <thead>
+                <tr>
+                  <th>Photo</th>
+                  <th>Location</th>
+                  <th>Category</th>
+                  <th>Status</th>
+                  <th>AI Score</th>
+                  <th>Reported</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                ${complaints
+                  .map((c) => {
+                    const score = c.latest_task && c.latest_task.ai_score !== null ? `${c.latest_task.ai_score}/100` : "—";
+                    return `
+                    <tr>
+                      <td><img class="thumb" src="${c.before_photo_url}" alt="Before" /></td>
+                      <td>
+                        <div class="font-bold">#${c.id} ${VS_UTILS.escapeHtml(c.location_name || "")}</div>
+                        <div class="text-xs text-muted">${VS_UTILS.escapeHtml(c.block || "")}</div>
+                      </td>
+                      <td>${VS_UTILS.categoryLabel(c.category)}</td>
+                      <td>${VS_UTILS.statusBadge(c.status)}</td>
+                      <td>${score}</td>
+                      <td class="text-xs text-muted">${VS_UTILS.formatDate(c.created_at)}</td>
+                      <td><button class="btn btn-outline btn-sm" onclick="openDetail(${c.id})">View</button></td>
+                    </tr>`;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    function openDetail(id) {
+      const c = cachedComplaints.find((x) => x.id === id);
+      if (!c) return;
+      document.getElementById("modal-title").textContent = `Complaint #${c.id} — ${c.location_name}`;
+      const lt = c.latest_task;
+      document.getElementById("modal-body").innerHTML = `
+        <div class="flex items-center justify-between mb-2 flex-wrap gap-1">
+          <div>${VS_UTILS.statusBadge(c.status)} <span class="badge badge-dry">${VS_UTILS.categoryLabel(c.category)}</span></div>
+          <div class="text-xs text-muted">${VS_UTILS.formatDate(c.created_at)}</div>
+        </div>
+        <p class="text-sm">${VS_UTILS.escapeHtml(c.description || "No extra notes provided.")}</p>
+        <div class="compare-grid mt-2">
+          <div class="photo-frame">
+            <img src="${c.before_photo_url}" alt="Before cleaning" />
+            <div class="photo-frame-label">Before Photo (Reported)</div>
+          </div>
+          <div class="photo-frame">
+            ${
+              lt && lt.after_photo_url
+                ? `<img src="${lt.after_photo_url}" alt="After cleaning" />`
+                : `<div class="empty-state" style="height:230px;display:grid;place-items:center;">After photo pending staff completion</div>`
+            }
+            <div class="photo-frame-label">After Photo (AI Proof)</div>
+          </div>
+        </div>
+        ${
+          lt && lt.ai_result
+            ? `<div class="alert ${lt.ai_result === "pass" ? "alert-success" : "alert-danger"} mt-2">
+                <strong>AI Result: ${lt.ai_result.toUpperCase()} (${lt.ai_score}/100)</strong><br/>
+                ${VS_UTILS.escapeHtml(lt.ai_reason || "")}
+              </div>`
+            : ""
+        }
+      `;
+      document.getElementById("detail-modal").classList.add("open");
+    }
+  </script>
+</body>
+</html>

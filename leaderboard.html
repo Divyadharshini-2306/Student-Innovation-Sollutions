@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Segregation Leaderboard — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Weekly Segregation Leaderboard</h1>
+        <p class="page-subtitle">Block rankings computed automatically from waste segregation checks with mixed-waste penalties.</p>
+      </div>
+      <div class="flex gap-1 items-center">
+        <select class="form-control" id="week-select" style="width:auto;"></select>
+        <a href="/segregation.html" class="btn btn-primary">+ Log Check</a>
+      </div>
+    </div>
+
+    <!-- Top 3 podium cards -->
+    <div class="grid-3 mb-3" id="podium-row"></div>
+
+    <div class="grid-2 mb-3">
+      <section class="card">
+        <div class="card-title"><span>Full Block Rankings</span><span class="text-xs text-muted" id="week-label"></span></div>
+        <div id="rank-table-wrap"><div class="empty-state"><span class="spinner dark"></span> Loading rankings...</div></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>Weekly Score Trend by Block</span></div>
+        <div class="chart-box"><canvas id="trend-chart"></canvas></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-title"><span>Source-Traced Mixed Waste Alerts</span></div>
+      <div id="mixed-alerts"><div class="empty-state">Loading alerts...</div></div>
+    </section>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth();
+    let trendChart = null;
+    if (user) {
+      VS_NAV.render();
+      loadLeaderboard();
+    }
+
+    document.getElementById("week-select").addEventListener("change", (e) => {
+      loadLeaderboard(e.target.value);
+    });
+
+    async function loadLeaderboard(week = "") {
+      try {
+        const data = await VS_API.get(`/api/leaderboard${week ? `?week=${encodeURIComponent(week)}` : ""}`);
+        const wkSel = document.getElementById("week-select");
+        if (wkSel.options.length === 0 && data.available_weeks) {
+          data.available_weeks.forEach((w) => {
+            const o = document.createElement("option");
+            o.value = w;
+            o.textContent = `Week ${w}`;
+            wkSel.appendChild(o);
+          });
+        }
+        wkSel.value = data.week;
+        document.getElementById("week-label").textContent = `Week ${data.week}`;
+
+        // Podium top 3
+        const podium = document.getElementById("podium-row");
+        const medals = ["🥇", "🥈", "🥉"];
+        podium.innerHTML = data.rankings
+          .slice(0, 3)
+          .map(
+            (r, i) => `
+          <div class="card" style="text-align:center;border-top:4px solid ${i === 0 ? "#eab308" : i === 1 ? "#94a3b8" : "#d97706"};">
+            <div style="font-size:2rem;">${medals[i]}</div>
+            <div style="font-size:1.15rem;font-weight:800;color:var(--primary);">${VS_UTILS.escapeHtml(r.block)}</div>
+            <div style="font-size:2.1rem;font-weight:800;margin:4px 0;">${r.score}<span class="text-sm text-muted">/100</span></div>
+            <div><span class="badge ${VS_UTILS.badgeClass(r.badge)}">${VS_UTILS.escapeHtml(r.badge || "Active")}</span></div>
+            <div class="text-xs text-muted mt-1">${r.clean_checks}/${r.total_checks} properly sorted • ${r.mixed_checks} mixed</div>
+          </div>`
+          )
+          .join("");
+
+        // Table
+        document.getElementById("rank-table-wrap").innerHTML = `
+          <div class="table-wrap">
+            <table class="vs-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Block</th>
+                  <th>Score</th>
+                  <th>Clean %</th>
+                  <th>Mixed Penalty</th>
+                  <th>Badge</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${data.rankings
+                  .map(
+                    (r) => `
+                  <tr>
+                    <td><strong>#${r.rank}</strong></td>
+                    <td><strong>${VS_UTILS.escapeHtml(r.block)}</strong></td>
+                    <td><strong style="color:${r.score >= 70 ? "var(--success)" : r.score >= 45 ? "var(--warning)" : "var(--danger)"};">${r.score}</strong></td>
+                    <td>${r.clean_pct}% (${r.clean_checks}/${r.total_checks})</td>
+                    <td>${r.mixed_checks > 0 ? `<span class="badge badge-danger">${r.mixed_checks} mixed</span>` : `<span class="badge badge-verified">0 mixed</span>`}</td>
+                    <td><span class="badge ${VS_UTILS.badgeClass(r.badge)}">${VS_UTILS.escapeHtml(r.badge || "Active")}</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        // Trend chart
+        const palette = ["#14603f", "#35a853", "#1e6091", "#d97706", "#c0392b", "#7c3aed"];
+        const datasets = (data.trend.series || []).map((s, idx) => ({
+          label: s.block,
+          data: s.scores,
+          borderColor: palette[idx % palette.length],
+          backgroundColor: palette[idx % palette.length],
+          tension: 0.35,
+          fill: false,
+          spanGaps: true,
+        }));
+        if (trendChart) trendChart.destroy();
+        trendChart = new Chart(document.getElementById("trend-chart"), {
+          type: "line",
+          data: { labels: data.trend.weeks || [], datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { min: 0, max: 100 } },
+            plugins: { legend: { position: "bottom" } },
+          },
+        });
+
+        // Mixed waste alerts
+        const alertsWrap = document.getElementById("mixed-alerts");
+        if (!data.recent_mixed_alerts || data.recent_mixed_alerts.length === 0) {
+          alertsWrap.innerHTML = `<div class="empty-state">No mixed waste alerts — great campus sorting!</div>`;
+        } else {
+          alertsWrap.innerHTML = `
+            <div class="grid-4">
+              ${data.recent_mixed_alerts
+                .map(
+                  (m) => `
+                <div class="photo-frame">
+                  <img src="${m.photo_url}" alt="Mixed waste" style="height:130px;" />
+                  <div style="padding:10px;">
+                    <div class="flex justify-between items-center mb-1">
+                      <strong class="text-sm">${VS_UTILS.escapeHtml(m.block)}</strong>
+                      <span class="badge badge-danger">${m.score}/100</span>
+                    </div>
+                    <div class="text-xs text-muted">${VS_UTILS.formatDate(m.created_at)}</div>
+                  </div>
+                </div>`
+                )
+                .join("")}
+            </div>
+          `;
+        }
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Staff Tasks — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Assigned Cleaning Tasks</h1>
+        <p class="page-subtitle">Inspect the before-photo, clean the spot, and capture a live after-photo for automatic AI verification.</p>
+      </div>
+      <div class="flex gap-1">
+        <a href="/segregation.html" class="btn btn-outline">♻️ Waste Segregation Check</a>
+        <button class="btn btn-primary" id="refresh-btn">↻ Refresh Tasks</button>
+      </div>
+    </div>
+
+    <div class="grid-4 mb-2">
+      <div class="stat-card info">
+        <span class="stat-label">Assigned</span>
+        <span class="stat-value" id="st-assigned">—</span>
+        <span class="stat-foot">Pending cleaning</span>
+      </div>
+      <div class="stat-card danger">
+        <span class="stat-label">Redo Required</span>
+        <span class="stat-value" id="st-rejected">—</span>
+        <span class="stat-foot">AI rejected</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Verified Clean</span>
+        <span class="stat-value" id="st-verified">—</span>
+        <span class="stat-foot">Passed AI check</span>
+      </div>
+      <div class="stat-card primary">
+        <span class="stat-label">Total Tasks</span>
+        <span class="stat-value" id="st-total">—</span>
+        <span class="stat-foot">All assigned items</span>
+      </div>
+    </div>
+
+    <div id="tasks-grid" class="grid-2">
+      <div class="card empty-state" style="grid-column:span 2;"><span class="spinner dark"></span> Loading assigned tasks...</div>
+    </div>
+  </main>
+
+  <!-- After photo capture & AI verify modal -->
+  <div class="modal-backdrop" id="task-modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 style="margin:0;" id="tm-title">Complete Task</h3>
+        <button class="modal-close" id="tm-close">×</button>
+      </div>
+
+      <div id="tm-info" class="mb-2"></div>
+
+      <div class="compare-grid mb-2">
+        <div class="photo-frame">
+          <img id="tm-before-img" alt="Before photo" />
+          <div class="photo-frame-label">Before Photo (Reported Issue)</div>
+        </div>
+        <div>
+          <div class="camera-box" style="aspect-ratio:4/3;height:230px;width:100%;">
+            <video id="tm-video" autoplay playsinline muted style="display:none;"></video>
+            <img id="tm-preview" alt="After preview" style="display:none;" />
+            <div class="camera-placeholder" id="tm-placeholder">
+              Capture live <strong>After</strong> photo<br/>
+              <span class="text-xs">(camera only — gallery disabled)</span>
+            </div>
+          </div>
+          <div class="flex gap-1 flex-wrap mt-1">
+            <button type="button" class="btn btn-outline btn-sm" id="tm-cam-start">📷 Open Camera</button>
+            <button type="button" class="btn btn-accent btn-sm" id="tm-cam-capture" disabled>● Capture After</button>
+            <button type="button" class="btn btn-outline btn-sm" id="tm-cam-retake" style="display:none;">↺ Retake</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="tm-ai-result"></div>
+
+      <div class="flex justify-between items-center mt-2">
+        <span class="text-xs text-muted" id="tm-gps-info">GPS: checking...</span>
+        <button type="button" class="btn btn-primary" id="tm-submit-btn">Submit &amp; Run AI Verification</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["staff", "admin"]);
+    let tasks = [];
+    let activeTask = null;
+    let currentGPS = { lat: null, lng: null };
+
+    const cam = VS_UTILS.createCameraController({
+      videoEl: document.getElementById("tm-video"),
+      previewImgEl: document.getElementById("tm-preview"),
+      placeholderEl: document.getElementById("tm-placeholder"),
+    });
+
+    if (user) {
+      VS_NAV.render();
+      loadTasks();
+    }
+
+    document.getElementById("refresh-btn").addEventListener("click", loadTasks);
+    document.getElementById("tm-close").addEventListener("click", closeModal);
+
+    function closeModal() {
+      cam.reset();
+      document.getElementById("task-modal").classList.remove("open");
+    }
+
+    async function loadTasks() {
+      try {
+        tasks = await VS_API.get("/api/tasks/my");
+        document.getElementById("st-total").textContent = tasks.length;
+        document.getElementById("st-assigned").textContent = tasks.filter((t) => ["assigned", "in_progress"].includes(t.status)).length;
+        document.getElementById("st-rejected").textContent = tasks.filter((t) => t.status === "rejected").length;
+        document.getElementById("st-verified").textContent = tasks.filter((t) => ["verified", "closed"].includes(t.status)).length;
+
+        const grid = document.getElementById("tasks-grid");
+        if (tasks.length === 0) {
+          grid.innerHTML = `<div class="card empty-state" style="grid-column:span 2;">No cleaning tasks are currently assigned to you.</div>`;
+          return;
+        }
+
+        // Put rejected and assigned items first
+        const priority = { rejected: 0, assigned: 1, in_progress: 2, verified: 3, closed: 4 };
+        const sorted = [...tasks].sort((a, b) => (priority[a.status] ?? 9) - (priority[b.status] ?? 9));
+
+        grid.innerHTML = sorted
+          .map((t) => {
+            const lt = t.latest_task;
+            const canSubmit = !["verified", "closed"].includes(t.status);
+            return `
+            <article class="card">
+              <div class="flex justify-between items-center mb-1 flex-wrap gap-1">
+                <div class="font-bold">#${t.id} ${VS_UTILS.escapeHtml(t.location_name || "")}</div>
+                ${VS_UTILS.statusBadge(t.status)}
+              </div>
+              <div class="text-xs text-muted mb-2">${VS_UTILS.escapeHtml(t.block || "")} • ${VS_UTILS.categoryLabel(t.category)} • Assigned to ${VS_UTILS.escapeHtml(t.assigned_staff_name || "You")}</div>
+              <div class="compare-grid mb-2">
+                <div class="photo-frame">
+                  <img src="${t.before_photo_url}" alt="Before" style="height:150px;" />
+                  <div class="photo-frame-label">Before</div>
+                </div>
+                <div class="photo-frame">
+                  ${
+                    lt && lt.after_photo_url
+                      ? `<img src="${lt.after_photo_url}" alt="After" style="height:150px;" />`
+                      : `<div class="empty-state" style="height:150px;display:grid;place-items:center;padding:8px;">Pending photo</div>`
+                  }
+                  <div class="photo-frame-label">After</div>
+                </div>
+              </div>
+              ${
+                lt && lt.ai_result
+                  ? `<div class="alert ${lt.ai_result === "pass" ? "alert-success" : "alert-danger"}" style="padding:8px 10px;font-size:0.8rem;">
+                      <strong>AI ${lt.ai_result.toUpperCase()} (${lt.ai_score}/100):</strong> ${VS_UTILS.escapeHtml(lt.ai_reason || "")}
+                    </div>`
+                  : ""
+              }
+              <div class="flex justify-between items-center">
+                <span class="text-xs text-muted">${VS_UTILS.formatDate(t.created_at)}</span>
+                ${
+                  canSubmit
+                    ? `<button class="btn ${t.status === "rejected" ? "btn-danger" : "btn-primary"} btn-sm" onclick="openTask(${t.id})">
+                        ${t.status === "rejected" ? "Redo & Capture After" : "Open & Complete"}
+                       </button>`
+                    : `<span class="badge badge-verified">✓ Completed</span>`
+                }
+              </div>
+            </article>`;
+          })
+          .join("");
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    async function openTask(id) {
+      activeTask = tasks.find((x) => x.id === id);
+      if (!activeTask) return;
+      document.getElementById("tm-title").textContent = `Task #${activeTask.id} — ${activeTask.location_name}`;
+      document.getElementById("tm-before-img").src = activeTask.before_photo_url;
+      document.getElementById("tm-ai-result").innerHTML = activeTask.latest_task && activeTask.latest_task.ai_result === "fail"
+        ? `<div class="alert alert-danger"><strong>Previous Attempt Rejected (${activeTask.latest_task.ai_score}/100):</strong> ${VS_UTILS.escapeHtml(activeTask.latest_task.ai_reason)}</div>`
+        : "";
+      document.getElementById("tm-info").innerHTML = `<div class="text-sm text-muted">${VS_UTILS.categoryLabel(activeTask.category)} • ${VS_UTILS.escapeHtml(activeTask.description || "")}</div>`;
+      document.getElementById("tm-cam-capture").disabled = true;
+      document.getElementById("tm-cam-retake").style.display = "none";
+      document.getElementById("task-modal").classList.add("open");
+
+      currentGPS = await VS_UTILS.getGPS();
+      document.getElementById("tm-gps-info").textContent =
+        currentGPS.lat !== null
+          ? `GPS locked: ${currentGPS.lat.toFixed(5)}, ${currentGPS.lng.toFixed(5)}`
+          : "GPS unavailable (proceeding with visual + timestamp verification)";
+    }
+
+    document.getElementById("tm-cam-start").addEventListener("click", async () => {
+      try {
+        await cam.start();
+        document.getElementById("tm-cam-capture").disabled = false;
+        document.getElementById("tm-cam-retake").style.display = "none";
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("tm-cam-capture").addEventListener("click", async () => {
+      try {
+        await cam.capture(`AFTER #${activeTask.id}`);
+        document.getElementById("tm-cam-capture").disabled = true;
+        document.getElementById("tm-cam-retake").style.display = "inline-flex";
+        VS_UTILS.toast("After-photo captured!");
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("tm-cam-retake").addEventListener("click", async () => {
+      await cam.start();
+      document.getElementById("tm-cam-capture").disabled = false;
+      document.getElementById("tm-cam-retake").style.display = "none";
+    });
+
+    document.getElementById("tm-submit-btn").addEventListener("click", async () => {
+      if (!activeTask) return;
+      const photo = cam.getPhoto();
+      if (!photo.blob) {
+        VS_UTILS.toast("Please capture the live after-photo first.", "warning");
+        return;
+      }
+
+      const btn = document.getElementById("tm-submit-btn");
+      VS_UTILS.setButtonLoading(btn, true, "AI Verifying...");
+
+      try {
+        const fd = new FormData();
+        fd.append("after_photo", photo.blob, "after_live.jpg");
+        fd.append("captured_at", photo.capturedAt || new Date().toISOString());
+        if (currentGPS.lat !== null) fd.append("latitude", String(currentGPS.lat));
+        if (currentGPS.lng !== null) fd.append("longitude", String(currentGPS.lng));
+
+        const res = await VS_API.post(`/api/tasks/${activeTask.id}/submit`, fd);
+        const v = res.verification;
+        const checksHtml = Object.entries(v.checks || {})
+          .map(
+            ([k, ok]) =>
+              `<div class="check-pill ${ok ? "ok" : "fail"}"><span>${k.replace(/_/g, " ")}</span><span>${ok ? "✓ PASS" : "✗ FAIL"}</span></div>`
+          )
+          .join("");
+
+        document.getElementById("tm-ai-result").innerHTML = `
+          <div class="alert ${v.ai_result === "pass" ? "alert-success" : "alert-danger"}">
+            <strong>AI Verification: ${v.ai_result.toUpperCase()} — Score ${v.ai_score}/100</strong><br/>
+            ${VS_UTILS.escapeHtml(v.reason)}
+            <div class="check-grid">${checksHtml}</div>
+          </div>
+        `;
+        VS_UTILS.toast(
+          v.ai_result === "pass"
+            ? `AI Passed (${v.ai_score}/100)! Student notified.`
+            : `AI Rejected (${v.ai_score}/100). Admin alerted.`,
+          v.ai_result === "pass" ? "success" : "error"
+        );
+        loadTasks();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+  </script>
+</body>
+</html>

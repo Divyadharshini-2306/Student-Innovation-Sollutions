@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Waste Segregation Check — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Waste Segregation Check</h1>
+        <p class="page-subtitle">Scan a hostel block / waste point QR, capture waste bag photo, and trace mixed waste back to its source.</p>
+      </div>
+      <a href="/leaderboard.html" class="btn btn-outline">🏆 Weekly Leaderboard</a>
+    </div>
+
+    <div class="alert alert-info">
+      <strong>AI Classifier Note:</strong> Currently running the clearly-labeled <code>heuristic_cv_stub</code> (HSV color signatures + 4×4 spatial mixing entropy) for fast offline laptop execution — designed as a drop-in stub for a fine-tuned MobileNetV2 / YOLOv8 model.
+    </div>
+
+    <div class="grid-2 mb-3">
+      <section class="card">
+        <div class="card-title"><span>1. Identify Waste Point / Block</span></div>
+        <div id="seg-qr-reader" class="qr-reader mb-1"></div>
+        <div class="flex gap-1 flex-wrap mb-2">
+          <button type="button" class="btn btn-accent btn-sm" id="seg-qr-start">Start QR Scanner</button>
+          <button type="button" class="btn btn-outline btn-sm" id="seg-qr-stop" disabled>Stop</button>
+        </div>
+
+        <form id="seg-form">
+          <div class="form-group">
+            <label class="form-label" for="seg-location">Waste Point / Hostel Block (or auto-filled by QR)</label>
+            <select class="form-control" id="seg-location">
+              <option value="">-- Optional specific waste point --</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="seg-block">Block (used for Leaderboard tracing) *</label>
+            <select class="form-control" id="seg-block" required>
+              <option value="Block A">Block A</option>
+              <option value="Block B">Block B</option>
+              <option value="Block C">Block C</option>
+              <option value="Block D">Block D</option>
+              <option value="Academic Block">Academic Block</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Capture Waste Photo (Camera)</label>
+            <div class="camera-box" style="height:220px;">
+              <video id="seg-video" autoplay playsinline muted style="display:none;"></video>
+              <img id="seg-preview" alt="Waste preview" style="display:none;" />
+              <div class="camera-placeholder" id="seg-placeholder">
+                ♻️ Open camera to scan waste bag/bin<br/>
+                <span class="text-xs">Or upload a sample photo below for laptop testing</span>
+              </div>
+            </div>
+            <div class="flex gap-1 flex-wrap mt-1">
+              <button type="button" class="btn btn-outline btn-sm" id="seg-cam-start">📷 Open Camera</button>
+              <button type="button" class="btn btn-accent btn-sm" id="seg-cam-capture" disabled>● Capture Photo</button>
+              <button type="button" class="btn btn-outline btn-sm" id="seg-cam-retake" style="display:none;">↺ Retake</button>
+            </div>
+            <div class="mt-1">
+              <label class="form-hint" for="seg-file">Demo upload fallback (optional on laptop without camera):</label>
+              <input class="form-control" type="file" id="seg-file" accept="image/*" style="margin-top:4px;padding:7px;" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="seg-notes">Collector Observation Notes (optional)</label>
+            <input class="form-control" id="seg-notes" placeholder="e.g. Organic food waste in green bag, or plastic mixed with wet waste" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block" id="seg-submit">Classify &amp; Update Block Score</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>2. Classification Result &amp; Impact</span></div>
+        <div id="seg-result" class="empty-state">
+          Scan a waste bag or bin to classify it as <strong>Wet</strong>, <strong>Dry</strong>, <strong>Hazardous</strong>, or <strong>Mixed</strong>. The block's weekly leaderboard score updates automatically!
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-title">
+        <span>Recent Segregation Checks</span>
+        <select class="form-control" id="filter-block" style="width:auto;padding:6px 10px;">
+          <option value="">All Blocks</option>
+          <option value="Block A">Block A</option>
+          <option value="Block B">Block B</option>
+          <option value="Block C">Block C</option>
+          <option value="Block D">Block D</option>
+          <option value="Academic Block">Academic Block</option>
+        </select>
+      </div>
+      <div id="checks-wrap"><div class="empty-state"><span class="spinner dark"></span> Loading checks...</div></div>
+    </section>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["staff", "admin", "student"]);
+    let locations = [];
+    let qrScanner = null;
+
+    const cam = VS_UTILS.createCameraController({
+      videoEl: document.getElementById("seg-video"),
+      previewImgEl: document.getElementById("seg-preview"),
+      placeholderEl: document.getElementById("seg-placeholder"),
+    });
+
+    if (user) {
+      VS_NAV.render();
+      loadLocations();
+      loadChecks();
+    }
+
+    document.getElementById("filter-block").addEventListener("change", loadChecks);
+
+    async function loadLocations() {
+      locations = await VS_API.get("/api/locations");
+      const sel = document.getElementById("seg-location");
+      locations.forEach((l) => {
+        const opt = document.createElement("option");
+        opt.value = l.id;
+        opt.textContent = `${l.block} — ${l.name} [${l.qr_code}]`;
+        sel.appendChild(opt);
+      });
+    }
+
+    document.getElementById("seg-location").addEventListener("change", (e) => {
+      const loc = locations.find((l) => String(l.id) === e.target.value);
+      if (loc) document.getElementById("seg-block").value = loc.block;
+    });
+
+    document.getElementById("seg-qr-start").addEventListener("click", async () => {
+      if (typeof Html5Qrcode === "undefined") {
+        VS_UTILS.toast("QR library unavailable. Select block from dropdown.", "warning");
+        return;
+      }
+      try {
+        qrScanner = new Html5Qrcode("seg-qr-reader");
+        await qrScanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 200, height: 200 } },
+          async (text) => {
+            try {
+              const loc = await VS_API.get(`/api/locations/by-qr/${encodeURIComponent(text.trim())}`);
+              document.getElementById("seg-location").value = loc.id;
+              document.getElementById("seg-block").value = loc.block;
+              VS_UTILS.toast(`Block locked: ${loc.block} (${loc.name})`);
+            } catch (err) {
+              VS_UTILS.toast(err.message, "error");
+            }
+            await qrScanner.stop();
+            document.getElementById("seg-qr-stop").disabled = true;
+          },
+          () => {}
+        );
+        document.getElementById("seg-qr-stop").disabled = false;
+      } catch (_) {
+        VS_UTILS.toast("Camera unavailable for QR. Select block manually.", "warning");
+      }
+    });
+
+    document.getElementById("seg-qr-stop").addEventListener("click", async () => {
+      if (qrScanner) {
+        await qrScanner.stop();
+        document.getElementById("seg-qr-stop").disabled = true;
+      }
+    });
+
+    document.getElementById("seg-cam-start").addEventListener("click", async () => {
+      try {
+        await cam.start();
+        document.getElementById("seg-cam-capture").disabled = false;
+        document.getElementById("seg-cam-retake").style.display = "none";
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    document.getElementById("seg-cam-capture").addEventListener("click", async () => {
+      await cam.capture(document.getElementById("seg-block").value);
+      document.getElementById("seg-cam-capture").disabled = true;
+      document.getElementById("seg-cam-retake").style.display = "inline-flex";
+    });
+
+    document.getElementById("seg-cam-retake").addEventListener("click", async () => {
+      await cam.start();
+      document.getElementById("seg-cam-capture").disabled = false;
+      document.getElementById("seg-cam-retake").style.display = "none";
+    });
+
+    document.getElementById("seg-file").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const preview = document.getElementById("seg-preview");
+      preview.src = URL.createObjectURL(f);
+      preview.style.display = "block";
+      document.getElementById("seg-placeholder").style.display = "none";
+      document.getElementById("seg-video").style.display = "none";
+    });
+
+    document.getElementById("seg-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const camPhoto = cam.getPhoto();
+      const fileInput = document.getElementById("seg-file").files[0];
+      const photoBlob = camPhoto.blob || fileInput;
+
+      if (!photoBlob) {
+        VS_UTILS.toast("Capture a camera photo or select a sample image first.", "warning");
+        return;
+      }
+
+      const btn = document.getElementById("seg-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Classifying waste...");
+      try {
+        const fd = new FormData();
+        fd.append("block", document.getElementById("seg-block").value);
+        const locId = document.getElementById("seg-location").value;
+        if (locId) fd.append("location_id", locId);
+        fd.append("notes", document.getElementById("seg-notes").value.trim());
+        fd.append("photo", photoBlob, camPhoto.blob ? "waste_live.jpg" : fileInput.name);
+
+        const res = await VS_API.post("/api/segregation/check", fd);
+        const cls = res.classification;
+        const blk = res.updated_block_score;
+        const probRows = Object.entries(cls.probabilities || {})
+          .map(
+            ([k, v]) => `
+            <div style="margin-bottom:8px;">
+              <div class="flex justify-between text-xs font-bold" style="text-transform:uppercase;">
+                <span>${k}</span><span>${Math.round(v * 100)}%</span>
+              </div>
+              <div style="height:8px;background:var(--border);border-radius:999px;overflow:hidden;">
+                <div style="height:100%;width:${Math.round(v * 100)}%;background:${k === "mixed" || k === "hazardous" ? "var(--danger)" : k === "wet" ? "var(--accent)" : "#2b7ab8"};"></div>
+              </div>
+            </div>`
+          )
+          .join("");
+
+        document.getElementById("seg-result").innerHTML = `
+          <div style="text-align:left;">
+            <div class="flex justify-between items-center mb-2">
+              <span class="badge badge-${cls.detected_type}" style="font-size:0.95rem;padding:6px 14px;">
+                ${cls.is_mixed ? "⚠ MIXED WASTE" : cls.detected_type.toUpperCase()}
+              </span>
+              <span style="font-size:1.5rem;font-weight:800;color:${cls.is_mixed ? "var(--danger)" : "var(--primary)"};">${cls.score}/100</span>
+            </div>
+            <img src="${res.check.photo_url}" alt="Waste checked" style="width:100%;height:190px;object-fit:cover;border-radius:10px;border:1px solid var(--border);margin-bottom:12px;" />
+            <div class="alert ${cls.is_mixed ? "alert-danger" : "alert-success"}">${VS_UTILS.escapeHtml(cls.explanation)}</div>
+            <div class="mb-2">${probRows}</div>
+            ${
+              blk
+                ? `<div class="alert alert-info" style="margin-bottom:0;">
+                    <strong>Leaderboard Updated!</strong> ${VS_UTILS.escapeHtml(blk.block)} is now <strong>Rank #${blk.rank}</strong> with score <strong>${blk.score}/100</strong> (${VS_UTILS.escapeHtml(blk.badge || "Active")}).
+                   </div>`
+                : ""
+            }
+            <div class="text-xs text-muted mt-1">Model: ${VS_UTILS.escapeHtml(cls.model_label)} • Confidence: ${Math.round(cls.confidence * 100)}%</div>
+          </div>
+        `;
+        VS_UTILS.toast(
+          cls.is_mixed
+            ? `Mixed waste flagged for ${res.check.block}! Admin notified.`
+            : `Clean ${cls.detected_type} waste logged for ${res.check.block}!`,
+          cls.is_mixed ? "warning" : "success"
+        );
+        loadChecks();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+
+    async function loadChecks() {
+      try {
+        const blk = document.getElementById("filter-block").value;
+        const rows = await VS_API.get(`/api/segregation/checks${blk ? `?block=${encodeURIComponent(blk)}` : ""}`);
+        const wrap = document.getElementById("checks-wrap");
+        if (!rows.length) {
+          wrap.innerHTML = `<div class="empty-state">No segregation checks recorded yet.</div>`;
+          return;
+        }
+        wrap.innerHTML = `
+          <div class="table-wrap">
+            <table class="vs-table">
+              <thead>
+                <tr>
+                  <th>Photo</th>
+                  <th>Block</th>
+                  <th>Detected Type</th>
+                  <th>Mixed?</th>
+                  <th>Score</th>
+                  <th>Scanned By</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows
+                  .map(
+                    (r) => `
+                  <tr>
+                    <td><img class="thumb" src="${r.photo_url}" alt="Waste" /></td>
+                    <td><strong>${VS_UTILS.escapeHtml(r.block)}</strong><div class="text-xs text-muted">${VS_UTILS.escapeHtml(r.location_name || "Waste point")}</div></td>
+                    <td><span class="badge badge-${r.detected_type}">${r.detected_type}</span></td>
+                    <td>${r.is_mixed ? `<span class="badge badge-danger">YES</span>` : `<span class="badge badge-verified">NO</span>`}</td>
+                    <td><strong>${r.score}</strong>/100</td>
+                    <td>${VS_UTILS.escapeHtml(r.scanner_name || "")}</td>
+                    <td class="text-xs text-muted">${VS_UTILS.formatDate(r.created_at)}</td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+  </script>
+</body>
+</html>

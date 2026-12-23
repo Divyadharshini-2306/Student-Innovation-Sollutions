@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Food Waste Predictor — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Mess Food Waste Predictor</h1>
+        <p class="page-subtitle">Scikit-learn demand model predicts exact kg to cook from day of week, menu, attendance, and exam/holiday flag.</p>
+      </div>
+      <button class="btn btn-outline" id="retrain-btn">↻ Retrain ML Model</button>
+    </div>
+
+    <div class="grid-4 mb-2">
+      <div class="stat-card primary">
+        <span class="stat-label">Active ML Model</span>
+        <span class="stat-value" style="font-size:1.25rem;" id="m-name">—</span>
+        <span class="stat-foot" id="m-samples">Loading...</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Model R² Score</span>
+        <span class="stat-value" id="m-r2">—</span>
+        <span class="stat-foot" id="m-mae">Holdout MAE</span>
+      </div>
+      <div class="stat-card info">
+        <span class="stat-label">Avg Waste Saved</span>
+        <span class="stat-value" id="m-saved">—</span>
+        <span class="stat-foot">Across tracked predictions</span>
+      </div>
+      <div class="stat-card warning">
+        <span class="stat-label">Est. Cost Savings</span>
+        <span class="stat-value" id="m-cost">—</span>
+        <span class="stat-foot">At ~₹120 / kg cooked</span>
+      </div>
+    </div>
+
+    <div class="grid-2 mb-3">
+      <!-- Predict Next Meal -->
+      <section class="card">
+        <div class="card-title"><span>Predict Next Meal Quantity</span></div>
+        <form id="predict-form">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="p-date">Meal Date</label>
+              <input class="form-control" type="date" id="p-date" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="p-meal">Meal</label>
+              <select class="form-control" id="p-meal" required>
+                <option value="breakfast">Breakfast</option>
+                <option value="lunch" selected>Lunch</option>
+                <option value="snacks">Snacks</option>
+                <option value="dinner">Dinner</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="p-menu">Menu Item(s)</label>
+            <input class="form-control" id="p-menu" placeholder="e.g. Veg Biryani & Raita" value="Veg Biryani & Raita" required />
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="p-students">Expected Students Present</label>
+              <input class="form-control" type="number" id="p-students" value="460" min="10" max="5000" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="p-buffer">Safety Buffer (%)</label>
+              <input class="form-control" type="number" step="0.5" id="p-buffer" value="3.5" min="0" max="15" />
+            </div>
+          </div>
+          <div class="form-group flex items-center gap-1">
+            <input type="checkbox" id="p-holiday" style="width:18px;height:18px;" />
+            <label for="p-holiday" class="text-sm font-bold" style="margin:0;">Holiday or Exam Day (lower mess turnout)</label>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block" id="p-submit">Predict Optimal kg to Cook</button>
+        </form>
+
+        <div id="predict-output" class="mt-2"></div>
+      </section>
+
+      <!-- Predicted vs Actual Chart -->
+      <section class="card">
+        <div class="card-title"><span>Predicted vs Actual Consumed (kg)</span></div>
+        <div class="chart-box"><canvas id="pva-chart"></canvas></div>
+      </section>
+    </div>
+
+    <div class="grid-2 mb-3">
+      <!-- Add Daily Record -->
+      <section class="card">
+        <div class="card-title"><span>Enter Daily Mess Record</span></div>
+        <form id="record-form">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="r-date">Date</label>
+              <input class="form-control" type="date" id="r-date" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="r-meal">Meal</label>
+              <select class="form-control" id="r-meal" required>
+                <option value="breakfast">Breakfast</option>
+                <option value="lunch" selected>Lunch</option>
+                <option value="snacks">Snacks</option>
+                <option value="dinner">Dinner</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="r-menu">Menu</label>
+            <input class="form-control" id="r-menu" placeholder="e.g. Dal Tadka, Roti, Rice & Sabzi" required />
+          </div>
+          <div class="grid-3" style="gap:10px;">
+            <div class="form-group">
+              <label class="form-label" for="r-students">Students</label>
+              <input class="form-control" type="number" id="r-students" required min="1" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="r-cooked">Cooked (kg)</label>
+              <input class="form-control" type="number" step="0.1" id="r-cooked" required min="0.1" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="r-wasted">Wasted (kg)</label>
+              <input class="form-control" type="number" step="0.1" id="r-wasted" required min="0" />
+            </div>
+          </div>
+          <div class="form-group flex items-center gap-1">
+            <input type="checkbox" id="r-holiday" style="width:18px;height:18px;" />
+            <label for="r-holiday" class="text-sm" style="margin:0;">Holiday / Exam Day</label>
+          </div>
+          <button type="submit" class="btn btn-accent btn-block" id="r-submit">Save Record &amp; Auto-Retrain</button>
+        </form>
+      </section>
+
+      <!-- Bulk CSV upload -->
+      <section class="card">
+        <div class="card-title"><span>Upload Mess Records CSV</span></div>
+        <p class="text-sm text-muted">
+          Required columns: <code>date,meal,menu,students_present,food_cooked_kg,food_wasted_kg,is_holiday_or_exam</code>
+        </p>
+        <form id="csv-form">
+          <div class="form-group">
+            <input class="form-control" type="file" id="csv-file" accept=".csv" required />
+          </div>
+          <button type="submit" class="btn btn-outline btn-block" id="csv-submit">Upload CSV &amp; Retrain Model</button>
+        </form>
+        <div id="csv-result" class="mt-2"></div>
+        <div class="mt-2 alert alert-info text-xs">
+          Model compares <strong>RandomForestRegressor</strong> and <strong>LinearRegression</strong> on an 80/20 holdout split and automatically deploys the lower-MAE model.
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-title"><span>Recent Mess History (Latest 25 Meals)</span></div>
+      <div id="records-table"><div class="empty-state"><span class="spinner dark"></span> Loading records...</div></div>
+    </section>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["mess_incharge", "admin"]);
+    let pvaChart = null;
+
+    if (user) {
+      VS_NAV.render();
+      const today = new Date().toISOString().slice(0, 10);
+      document.getElementById("p-date").value = today;
+      document.getElementById("r-date").value = today;
+      loadAll();
+    }
+
+    document.getElementById("retrain-btn").addEventListener("click", async () => {
+      try {
+        const res = await VS_API.post("/api/food/train");
+        VS_UTILS.toast(`Model retrained: ${res.model_name} (MAE ${res.metrics.mae_kg} kg)`);
+        loadAll();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    });
+
+    async function loadAll() {
+      try {
+        const [status, preds, records] = await Promise.all([
+          VS_API.get("/api/food/model-status"),
+          VS_API.get("/api/food/predictions"),
+          VS_API.get("/api/food/records?limit=25"),
+        ]);
+
+        const m = status.metrics || {};
+        document.getElementById("m-name").textContent = status.model_name || "—";
+        document.getElementById("m-samples").textContent = `${status.total_records} training meals • ${m.avg_waste_pct ?? "—"}% avg waste`;
+        document.getElementById("m-r2").textContent = m.r2 !== null && m.r2 !== undefined ? m.r2 : "—";
+        document.getElementById("m-mae").textContent = m.mae_kg !== undefined ? `MAE: ${m.mae_kg} kg` : "Holdout MAE";
+        document.getElementById("m-saved").textContent = `${preds.total_estimated_saved_kg} kg`;
+        document.getElementById("m-cost").textContent = `₹${Number(preds.total_estimated_saved_inr || 0).toLocaleString()}`;
+
+        // Chart predicted vs actual
+        const chartItems = [...(preds.predictions || [])].reverse().slice(-14);
+        if (pvaChart) pvaChart.destroy();
+        pvaChart = new Chart(document.getElementById("pva-chart"), {
+          type: "bar",
+          data: {
+            labels: chartItems.map((p) => `${p.date.slice(5)} ${p.meal[0].toUpperCase()}`),
+            datasets: [
+              {
+                label: "Baseline Cook (kg)",
+                data: chartItems.map((p) => p.baseline_kg),
+                backgroundColor: "rgba(192, 57, 43, 0.35)",
+                borderColor: "#c0392b",
+                borderWidth: 1,
+              },
+              {
+                label: "AI Recommended (kg)",
+                data: chartItems.map((p) => p.predicted_kg),
+                backgroundColor: "rgba(53, 168, 83, 0.85)",
+              },
+              {
+                label: "Actual Consumed (kg)",
+                data: chartItems.map((p) => p.actual_kg),
+                backgroundColor: "rgba(20, 96, 63, 0.9)",
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom" } },
+          },
+        });
+
+        // Records table
+        document.getElementById("records-table").innerHTML = `
+          <div class="table-wrap">
+            <table class="vs-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Meal</th>
+                  <th>Menu</th>
+                  <th>Students</th>
+                  <th>Cooked</th>
+                  <th>Wasted</th>
+                  <th>Waste %</th>
+                  <th>Flag</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${records
+                  .map(
+                    (r) => `
+                  <tr>
+                    <td>${r.date}</td>
+                    <td style="text-transform:capitalize;"><strong>${r.meal}</strong></td>
+                    <td>${VS_UTILS.escapeHtml(r.menu)}</td>
+                    <td>${r.students_present}</td>
+                    <td>${r.food_cooked_kg} kg</td>
+                    <td>${r.food_wasted_kg} kg</td>
+                    <td><span class="badge ${r.waste_pct > 18 ? "badge-danger" : "badge-verified"}">${r.waste_pct}%</span></td>
+                    <td>${r.is_holiday_or_exam ? `<span class="badge badge-warning">Holiday/Exam</span>` : "—"}</td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    document.getElementById("predict-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("p-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Predicting...");
+      try {
+        const res = await VS_API.post("/api/food/predict", {
+          date: document.getElementById("p-date").value,
+          meal: document.getElementById("p-meal").value,
+          menu: document.getElementById("p-menu").value.trim(),
+          students_expected: Number(document.getElementById("p-students").value),
+          safety_buffer_pct: Number(document.getElementById("p-buffer").value),
+          is_holiday_or_exam: document.getElementById("p-holiday").checked,
+        });
+        document.getElementById("predict-output").innerHTML = `
+          <div class="alert alert-success" style="margin-bottom:0;">
+            <div style="font-size:0.78rem;text-transform:uppercase;font-weight:700;">Recommended Cooking Quantity (${res.model_name})</div>
+            <div style="font-size:2rem;font-weight:800;color:var(--primary);margin:4px 0;">${res.predicted_kg} kg</div>
+            <div class="text-sm">
+              Expected consumed: <strong>${res.expected_consumed_kg} kg</strong> (+${res.safety_buffer_pct}% buffer)<br/>
+              Typical unoptimized cook: <strong>${res.baseline_kg} kg</strong><br/>
+              <strong>Estimated Food Saved: ${res.estimated_saved_kg} kg (≈ ₹${Number(res.estimated_cost_saved_inr).toLocaleString()})</strong>
+            </div>
+          </div>
+        `;
+        VS_UTILS.toast(`Recommendation ready: cook ${res.predicted_kg} kg!`);
+        loadAll();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+
+    document.getElementById("record-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("r-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Saving & retraining...");
+      try {
+        await VS_API.post("/api/food/records", {
+          date: document.getElementById("r-date").value,
+          meal: document.getElementById("r-meal").value,
+          menu: document.getElementById("r-menu").value.trim(),
+          students_present: Number(document.getElementById("r-students").value),
+          food_cooked_kg: Number(document.getElementById("r-cooked").value),
+          food_wasted_kg: Number(document.getElementById("r-wasted").value),
+          is_holiday_or_exam: document.getElementById("r-holiday").checked,
+        });
+        VS_UTILS.toast("Record saved and scikit-learn model retrained!");
+        e.target.reset();
+        document.getElementById("r-date").value = new Date().toISOString().slice(0, 10);
+        loadAll();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+
+    document.getElementById("csv-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = document.getElementById("csv-file").files[0];
+      if (!f) return;
+      const btn = document.getElementById("csv-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Uploading CSV...");
+      try {
+        const fd = new FormData();
+        fd.append("file", f);
+        const res = await VS_API.post("/api/food/records/upload-csv", fd);
+        document.getElementById("csv-result").innerHTML = `<div class="alert alert-success">Imported <strong>${res.added}</strong> records and retrained model (${res.model_metrics.samples} total samples).</div>`;
+        VS_UTILS.toast(`Imported ${res.added} rows!`);
+        loadAll();
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+  </script>
+</body>
+</html>

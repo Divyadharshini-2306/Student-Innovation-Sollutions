@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Proof-of-Cleaning — Verisweep</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">AI Proof-of-Cleaning Verifier</h1>
+        <p class="page-subtitle">OpenCV ORB feature matching, SSIM structural check, clutter/grime reduction, duplicate &amp; GPS anti-fraud.</p>
+      </div>
+      <span class="badge badge-verified">Engine: OpenCV + SSIM + dHash</span>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="history-tab">Verification Audit Log</button>
+      <button class="tab-btn" data-tab="sandbox-tab">Test Photo Pair (/api/verify)</button>
+    </div>
+
+    <!-- History Tab -->
+    <section id="history-tab" class="tab-pane active">
+      <div id="history-list" class="grid-2">
+        <div class="card empty-state" style="grid-column:span 2;"><span class="spinner dark"></span> Loading AI audit log...</div>
+      </div>
+    </section>
+
+    <!-- Sandbox Tab -->
+    <section id="sandbox-tab" class="tab-pane">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>Upload Before / After Pair</span></div>
+          <p class="text-sm text-muted">Evaluators can test duplicate rejection, scene mismatch, and genuine cleaning detection directly against <code>POST /api/verify</code>.</p>
+          <form id="verify-form">
+            <div class="form-group">
+              <label class="form-label" for="sb-before">Before Photo</label>
+              <input class="form-control" type="file" id="sb-before" accept="image/*" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="sb-after">After Photo</label>
+              <input class="form-control" type="file" id="sb-after" accept="image/*" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="sb-location">Reference Location (optional, for GPS check)</label>
+              <select class="form-control" id="sb-location">
+                <option value="">Skip GPS proximity check</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="sb-lat">After Latitude (optional)</label>
+                <input class="form-control" type="number" step="any" id="sb-lat" placeholder="e.g. 12.9718" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="sb-lng">After Longitude (optional)</label>
+                <input class="form-control" type="number" step="any" id="sb-lng" placeholder="e.g. 79.1589" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block" id="sb-submit">Run AI Proof-of-Cleaning</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>AI Analysis Output</span></div>
+          <div id="sb-result" class="empty-state">Submit a before/after pair to inspect SSIM, ORB matches, edge clutter delta, grime delta, and anti-fraud flags.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/navbar.js"></script>
+  <script>
+    const user = VS_AUTH.requireAuth(["staff", "admin", "student"]);
+    if (user) {
+      VS_NAV.render();
+      loadHistory();
+      loadLocations();
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    async function loadLocations() {
+      try {
+        const locs = await VS_API.get("/api/locations");
+        const sel = document.getElementById("sb-location");
+        locs.forEach((l) => {
+          const o = document.createElement("option");
+          o.value = l.id;
+          o.textContent = `${l.name} (${l.latitude?.toFixed(4)}, ${l.longitude?.toFixed(4)})`;
+          sel.appendChild(o);
+        });
+      } catch (_) {}
+    }
+
+    function renderChecks(checks) {
+      if (!checks) return "";
+      return `<div class="check-grid">
+        ${Object.entries(checks)
+          .map(
+            ([k, ok]) =>
+              `<div class="check-pill ${ok ? "ok" : "fail"}"><span>${k.replace(/_/g, " ")}</span><span>${ok ? "✓ PASS" : "✗ FAIL"}</span></div>`
+          )
+          .join("")}
+      </div>`;
+    }
+
+    async function loadHistory() {
+      try {
+        const rows = await VS_API.get("/api/verify/history");
+        const host = document.getElementById("history-list");
+        if (!rows.length) {
+          host.innerHTML = `<div class="card empty-state" style="grid-column:span 2;">No completed verifications yet.</div>`;
+          return;
+        }
+
+        host.innerHTML = rows
+          .map((t) => {
+            const c = t.complaint || {};
+            const d = t.ai_details || {};
+            const m = d.metrics || {};
+            return `
+            <article class="card">
+              <div class="flex justify-between items-center mb-1 flex-wrap gap-1">
+                <div class="font-bold">Task #${t.id} • ${VS_UTILS.escapeHtml(c.location_name || "")}</div>
+                <div class="flex gap-1">
+                  ${t.is_fake_attempt ? `<span class="badge badge-danger">⚠ Fake Flag</span>` : ""}
+                  <span class="badge badge-${t.ai_result}">${(t.ai_result || "").toUpperCase()} • ${t.ai_score}/100</span>
+                </div>
+              </div>
+              <div class="text-xs text-muted mb-2">${VS_UTILS.escapeHtml(c.block || "")} • Staff: ${VS_UTILS.escapeHtml(t.staff_name || "")} • ${VS_UTILS.formatDate(t.completed_at)}</div>
+              <div class="compare-grid mb-2">
+                <div class="photo-frame">
+                  <img src="${c.before_photo_url}" alt="Before" style="height:175px;" />
+                  <div class="photo-frame-label">Before</div>
+                </div>
+                <div class="photo-frame">
+                  <img src="${t.after_photo_url}" alt="After" style="height:175px;" />
+                  <div class="photo-frame-label">After</div>
+                </div>
+              </div>
+              <div class="alert ${t.ai_result === "pass" ? "alert-success" : "alert-danger"}" style="font-size:0.82rem;margin-bottom:8px;">
+                ${VS_UTILS.escapeHtml(t.ai_reason || "")}
+              </div>
+              ${renderChecks(d.checks)}
+              <div class="text-xs text-muted mt-1">
+                SSIM: <strong>${m.ssim ?? "—"}</strong> • ORB Matches: <strong>${m.orb_good_matches ?? "—"}</strong> •
+                Edge Δ: <strong>${m.edge_reduction_pct ?? "—"}%</strong> • Grime Δ: <strong>${m.dark_reduction_pct ?? "—"}%</strong> •
+                GPS: <strong>${m.gps_distance_m !== null && m.gps_distance_m !== undefined ? m.gps_distance_m + "m" : m.gps_status || "n/a"}</strong>
+              </div>
+            </article>`;
+          })
+          .join("");
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      }
+    }
+
+    document.getElementById("verify-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const bFile = document.getElementById("sb-before").files[0];
+      const aFile = document.getElementById("sb-after").files[0];
+      if (!bFile || !aFile) return;
+
+      const btn = document.getElementById("sb-submit");
+      VS_UTILS.setButtonLoading(btn, true, "Analyzing photos...");
+      try {
+        const fd = new FormData();
+        fd.append("before_photo", bFile);
+        fd.append("after_photo", aFile);
+        const locId = document.getElementById("sb-location").value;
+        const lat = document.getElementById("sb-lat").value;
+        const lng = document.getElementById("sb-lng").value;
+        if (locId) fd.append("location_id", locId);
+        if (lat) fd.append("latitude", lat);
+        if (lng) fd.append("longitude", lng);
+
+        const res = await VS_API.post("/api/verify", fd);
+        const v = res.verification;
+        const m = v.metrics || {};
+
+        document.getElementById("sb-result").innerHTML = `
+          <div style="text-align:left;">
+            <div class="flex justify-between items-center mb-2">
+              <span class="badge badge-${v.ai_result}" style="font-size:0.9rem;padding:6px 14px;">${v.ai_result.toUpperCase()} • ${v.ai_score}/100</span>
+              ${v.is_fake_attempt ? `<span class="badge badge-danger">⚠ Fake Cleaning Attempt</span>` : `<span class="badge badge-verified">Authentic Check</span>`}
+            </div>
+            <div class="compare-grid mb-2">
+              <div class="photo-frame"><img src="${res.before_photo_url}" style="height:150px;" /><div class="photo-frame-label">Before</div></div>
+              <div class="photo-frame"><img src="${res.after_photo_url}" style="height:150px;" /><div class="photo-frame-label">After</div></div>
+            </div>
+            <div class="alert ${v.ai_result === "pass" ? "alert-success" : "alert-danger"}">${VS_UTILS.escapeHtml(v.reason)}</div>
+            ${renderChecks(v.checks)}
+            <div class="mt-2 text-xs text-muted">
+              SSIM: <strong>${m.ssim}</strong> | MAD: <strong>${m.mad_pixel_diff}</strong> | dHash Dist: <strong>${m.dhash_distance}</strong> |
+              ORB Matches: <strong>${m.orb_good_matches}</strong> | Edge Reduction: <strong>${m.edge_reduction_pct}%</strong> |
+              Grime Reduction: <strong>${m.dark_reduction_pct}%</strong> | Brightness Δ: <strong>${m.brightness_delta}</strong>
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        VS_UTILS.toast(err.message, "error");
+      } finally {
+        VS_UTILS.setButtonLoading(btn, false);
+      }
+    });
+  </script>
+</body>
+</html>
